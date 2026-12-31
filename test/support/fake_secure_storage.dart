@@ -14,7 +14,6 @@ class FakeSecureStorage {
   bool failWrites = false;
 
   Future<Object?> _handle(MethodCall call) async {
-    calls.add(call);
     final args = Map<String, dynamic>.from(call.arguments as Map);
     final key = args['key'] as String?;
     switch (call.method) {
