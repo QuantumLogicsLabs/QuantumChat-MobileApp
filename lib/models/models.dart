@@ -837,6 +837,9 @@ class ChatMessage {
   final String from;
   final String? to;
   final String? groupId;
+
+  /// The readable text. Null when there is none, such as a photo without a
+  /// caption, or when no key on this phone opens it.
   String? text;
   final DateTime? createdAt;
   DateTime? deliveredAt;
