@@ -1,5 +1,34 @@
 import 'dart:convert';
 
+import '../models/models.dart';
+
+/// One line that stands for [message] in lists and quotes.
+String messagePreview(ChatMessage message, {required bool isMine}) {
+  if (message.locked) return '🔒 Time capsule';
+  if (message.viewOnce) return viewOnceLabel(message);
+  final text = getMessagePreviewText(message.text, isMine: isMine);
+  if (text.isNotEmpty) return text;
+  final attachment = message.attachment;
+  if (attachment == null) return "Can't be read on this phone";
+  return switch (attachment.inferredMediaCategory) {
+    'voice' => '🎤 Voice message',
+    'photo' => '📷 Photo',
+    'video' => '🎬 Video',
+    _ => '📎 ${attachment.filename}',
+  };
+}
+
+String viewOnceLabel(ChatMessage message) => switch (message.viewOnceMediaKind) {
+      'video' => 'View-once video',
+      'audio' || 'voice' => 'View-once voice message',
+      _ => 'View-once photo',
+    };
+
+String _duration(Object? seconds) {
+  final total = seconds is num ? seconds.round() : 0;
+  return '${total ~/ 60}:${(total % 60).toString().padLeft(2, '0')}';
+}
+
 /// Parse sealed/system JSON message payloads (story reaction/reply, etc.).
 Map<String, dynamic>? parseStructuredMessageText(String? text) {
   if (text == null) return null;
