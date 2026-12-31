@@ -887,6 +887,24 @@ class ChatMessage {
   /// Server-backed "Important" flag (`/messages/:id/important`).
   bool isImportant;
 
+  /// Group members this message reached, and those who read it.
+  final Set<String> deliveredTo;
+  final Set<String> readBy;
+
+  /// A group message counts as delivered or read once that's true for all
+  /// [others] in the group.
+  DeliveryState delivery(Iterable<String> others) {
+    if (groupId == null) {
+      if (readAt != null) return DeliveryState.read;
+      return deliveredAt != null ? DeliveryState.delivered : DeliveryState.sent;
+    }
+    if (others.isEmpty) return DeliveryState.sent;
+    if (others.every(readBy.contains)) return DeliveryState.read;
+    return others.every((id) => deliveredTo.contains(id) || readBy.contains(id))
+        ? DeliveryState.delivered
+        : DeliveryState.sent;
+  }
+
   bool isMine(String myId) => from == myId;
   bool get isCapsuleSealed =>
       timeCapsule && unlocksAt != null && unlocksAt!.isAfter(DateTime.now());
