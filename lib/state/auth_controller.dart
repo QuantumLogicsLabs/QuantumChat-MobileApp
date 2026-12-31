@@ -293,7 +293,7 @@ class AuthController extends ChangeNotifier {
       return "You've made too many attempts. Take a breather and try again in a minute.";
     }
     if (e.status == 401 || e.message.toLowerCase().contains('invalid email or password')) {
-      return "We couldn't find an account matching those credentials.";
+      return 'Incorrect email or password.';
     }
     if (e.status != null && e.status! >= 500) {
       return 'Our servers are experiencing an issue. Please try again in a few moments.';

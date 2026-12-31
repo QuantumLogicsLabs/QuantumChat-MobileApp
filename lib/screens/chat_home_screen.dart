@@ -31,6 +31,7 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
   final search = TextEditingController();
   /// Defer stories + inbox start so AppBar/title paint first (avoids black frame).
   bool _showStories = false;
+  bool _resending = false;
 
   @override
   void initState() {
@@ -49,6 +50,22 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
   void dispose() {
     search.dispose();
     super.dispose();
+  }
+
+  Future<void> _resendVerification(AuthController auth) async {
+    setState(() => _resending = true);
+    String message;
+    try {
+      final data = await auth.api.resendVerification();
+      message = data['message'] as String? ?? 'Verification email sent';
+      final updated = data['user'];
+      if (updated is Map) auth.updateUser(QcUser.fromJson(Map<String, dynamic>.from(updated)));
+    } catch (e) {
+      message = e is ApiException ? e.message : 'Could not reach the server. Check your connection and try again.';
+    }
+    if (!mounted) return;
+    setState(() => _resending = false);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _openQuantumAi(BuildContext context) async {
@@ -183,17 +200,8 @@ class _ChatHomeScreenState extends State<ChatHomeScreen> {
                   children: [
                     Expanded(child: Text('Verify your email', style: TextStyle(color: colors.textPrimary))),
                     TextButton(
-                      onPressed: () async {
-                        try {
-                          await auth.api.resendVerification();
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(content: Text('Verification email sent')),
-                            );
-                          }
-                        } catch (_) {}
-                      },
-                      child: const Text('Resend'),
+                      onPressed: _resending ? null : () => _resendVerification(auth),
+                      child: Text(_resending ? 'Sending…' : 'Resend'),
                     ),
                   ],
                 ),

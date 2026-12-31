@@ -6,6 +6,9 @@ import '../state/auth_controller.dart';
 import '../state/theme_controller.dart';
 import '../widgets/common.dart';
 
+String _describe(Object error) =>
+    error is ApiException ? error.message : 'Could not reach the server. Check your connection and try again.';
+
 class ForgotPasswordScreen extends StatefulWidget {
   const ForgotPasswordScreen({super.key});
 
@@ -26,19 +29,29 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   }
 
   Future<void> _submit() async {
+    if (email.text.trim().isEmpty) {
+      setState(() => error = 'Enter your email address.');
+      return;
+    }
     setState(() {
       busy = true;
       error = null;
       done = null;
     });
+    String? message;
+    String? failure;
     try {
       final data = await context.read<AuthController>().api.forgotPassword(email.text.trim());
-      setState(() => done = data['message'] as String? ?? 'If that email exists, a reset link was sent.');
-    } on ApiException catch (e) {
-      setState(() => error = e.message);
-    } finally {
-      setState(() => busy = false);
+      message = data['message'] as String? ?? 'If that email exists, a reset link was sent.';
+    } catch (e) {
+      failure = _describe(e);
     }
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      done = message;
+      error = failure;
+    });
   }
 
   @override
@@ -101,17 +114,21 @@ class _ResetPasswordScreenState extends State<ResetPasswordScreen> {
       busy = true;
       error = null;
     });
+    String? failure;
     try {
       await context.read<AuthController>().api.resetPassword(
             token: widget.token,
             newPassword: password.text,
           );
-      setState(() => ok = 'Password reset. You can log in now.');
-    } on ApiException catch (e) {
-      setState(() => error = e.message);
-    } finally {
-      setState(() => busy = false);
+    } catch (e) {
+      failure = _describe(e);
     }
+    if (!mounted) return;
+    setState(() {
+      busy = false;
+      error = failure;
+      ok = failure == null ? 'Password reset. You can log in now.' : null;
+    });
   }
 
   @override
