@@ -63,3 +63,28 @@ Future<void> main() async {
     if (!themeLoaded && auth.ready) unawaited(theme.load());
   }));
 }
+
+/// Never show a silent black failure — surface the error brightly.
+Widget _errorView(FlutterErrorDetails details) {
+  return Material(
+    color: const Color(0xFF1A0A0A),
+    child: SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: ListView(
+          children: [
+            const Text(
+              'QuantumChat hit an error',
+              style: TextStyle(color: Color(0xFFFF6B6B), fontSize: 20, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              details.exceptionAsString(),
+              style: const TextStyle(color: Colors.white70, fontSize: 13),
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
