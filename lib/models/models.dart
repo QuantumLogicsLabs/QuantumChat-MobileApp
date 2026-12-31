@@ -780,6 +780,9 @@ class EventData {
   }
 }
 
+/// How far one of the user's own messages got.
+enum DeliveryState { sent, delivered, read }
+
 class ChatMessage {
   ChatMessage({
     required this.id,
