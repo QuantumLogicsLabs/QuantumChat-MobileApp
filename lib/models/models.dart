@@ -96,6 +96,20 @@ class QcUser {
   final String? requestStatus;
   final String? requestId;
 
+  /// Own profile only: muted chats by the server's key, with the time the mute
+  /// ends. Null means it lasts until the user turns it off.
+  final Map<String, DateTime?> mutedChats;
+
+  /// Own profile only: which chats were cleared and when, as the server lists
+  /// them. Undoing a clear sends the earlier entries back.
+  final List<Map<String, dynamic>> clearedChats;
+
+  bool hasMuted(String serverKey) {
+    if (!mutedChats.containsKey(serverKey)) return false;
+    final until = mutedChats[serverKey];
+    return until == null || until.isAfter(DateTime.now());
+  }
+
   String get title => displayName.isNotEmpty ? displayName : username;
 
   bool get isQuantumAi => systemRole == 'quantum_ai';
