@@ -213,6 +213,10 @@ class QcUser {
         'transliteratedNames': transliteratedNames,
         'birthday': birthday?.toIso8601String(),
         'birthdayLocked': birthdayLocked,
+        'mutedChats': [
+          for (final m in mutedChats.entries) {'conversationKey': m.key, 'expiresAt': m.value?.toIso8601String()},
+        ],
+        'clearedConversations': clearedChats,
       };
 
   QcUser copyWith({
