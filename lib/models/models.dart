@@ -169,6 +169,14 @@ class QcUser {
       birthdayLocked: json['birthdayLocked'] == true,
       requestStatus: json['requestStatus'] as String?,
       requestId: json['requestId']?.toString(),
+      mutedChats: {
+        for (final m in (json['mutedChats'] as List<dynamic>? ?? []).whereType<Map>())
+          '${m['conversationKey']}': DateTime.tryParse('${m['expiresAt'] ?? ''}'),
+      },
+      clearedChats: [
+        for (final c in (json['clearedConversations'] as List<dynamic>? ?? []).whereType<Map>())
+          Map<String, dynamic>.from(c),
+      ],
     );
   }
 
