@@ -825,7 +825,10 @@ class ChatMessage {
     this.locked = false,
     this.listenedBy = const [],
     this.isImportant = false,
-  });
+    Set<String>? deliveredTo,
+    Set<String>? readBy,
+  })  : deliveredTo = deliveredTo ?? {},
+        readBy = readBy ?? {};
 
   final String id;
   final String from;
