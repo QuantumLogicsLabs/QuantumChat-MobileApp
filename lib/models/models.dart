@@ -846,6 +846,8 @@ class ChatMessage {
   DateTime? readAt;
   DateTime? editedAt;
   final DateTime? expiresAt;
+
+  /// Exists only on this phone, not on the server.
   final bool pending;
   List<Reaction> reactions;
   final String? replyToId;
