@@ -240,7 +240,7 @@ class QcUser {
       email: email,
       phone: phone,
       publicKeys: publicKeys ?? this.publicKeys,
-      lastLoginAt: lastLoginAt,
+      lastLoginAt: lastLoginAt ?? this.lastLoginAt,
       hasAvatar: hasAvatar ?? this.hasAvatar,
       emailVerified: emailVerified ?? this.emailVerified,
       privacy: privacy ?? this.privacy,
