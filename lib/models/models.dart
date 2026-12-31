@@ -799,6 +799,7 @@ class ChatMessage {
     this.pending = false,
     this.reactions = const [],
     this.replyToId,
+    this.replyToFrom,
     this.replyToText,
     this.kind = 'text',
     this.attachment,
