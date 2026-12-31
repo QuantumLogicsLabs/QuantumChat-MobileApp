@@ -90,9 +90,9 @@ class KeyStorage {
 
   // resetOnError must stay off: it makes the plugin delete every account's
   // private keys as soon as one read or write fails, and nobody can recover them.
-  final FlutterSecureStorage _secure = const FlutterSecureStorage(
-    aOptions: AndroidOptions(encryptedSharedPreferences: true),
-  );
+  @visibleForTesting
+  static const androidOptions = AndroidOptions(encryptedSharedPreferences: true);
+  final FlutterSecureStorage _secure = const FlutterSecureStorage(aOptions: androidOptions);
 
   /// The first access after launch can take several seconds on slow phones.
   static const _secureTimeout = Duration(seconds: 15);
