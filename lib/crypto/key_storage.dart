@@ -23,6 +23,9 @@ const _wallpaperKey = 'qc_wallpaper';
 const _languageKey = 'qc_language';
 const _archivePrefix = 'qc_archived_chats_';
 const _hiddenPrefix = 'qc_hidden_chats_';
+const _starredPrefix = 'qc_starred_';
+const _deletedPrefix = 'qc_deleted_for_me_';
+const _disappearPrefix = 'qc_disappear_';
 
 class KeyringEntry {
   const KeyringEntry({
