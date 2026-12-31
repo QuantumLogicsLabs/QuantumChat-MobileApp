@@ -99,6 +99,9 @@ class ApiClient {
     }
   }
 
+  Future<http.Response> _exchange(http.BaseRequest request) async =>
+      http.Response.fromStream(await _client.send(request));
+
   Future<http.Response> _request(
     String method,
     String path, {
