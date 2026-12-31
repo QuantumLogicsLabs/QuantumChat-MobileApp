@@ -130,8 +130,9 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 14),
               Row(
                 children: [
-                  Text('Password', style: TextStyle(color: colors.textSecondary, fontWeight: FontWeight.w600)),
-                  const Spacer(),
+                  Expanded(
+                    child: Text('Password', style: TextStyle(color: colors.textSecondary, fontWeight: FontWeight.w600)),
+                  ),
                   TextButton(
                     onPressed: () => Navigator.push(
                       context,
