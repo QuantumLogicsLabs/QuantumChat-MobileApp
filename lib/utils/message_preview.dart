@@ -67,6 +67,18 @@ String getMessagePreviewText(String? text, {bool isMine = false}) {
         final reply = '${payload['text'] ?? ''}'.trim();
         if (reply.isNotEmpty) return reply;
         return isMine ? 'You replied to their story' : 'Replied to your story';
+      case 'call':
+        final name = payload['video'] == true ? 'Video call' : 'Voice call';
+        return payload['answered'] == true
+            ? '📞 $name · ${_duration(payload['durationSeconds'])}'
+            : '📞 Missed ${name.toLowerCase()}';
+      case 'meeting':
+        final name = payload['video'] == true ? 'Video meeting' : 'Voice meeting';
+        return payload['answered'] == true
+            ? '👥 $name · ${_duration(payload['durationSeconds'])}'
+            : '👥 $name · no one joined';
+      case 'gif':
+        return 'GIF';
     }
   }
   return text?.trim() ?? '';
