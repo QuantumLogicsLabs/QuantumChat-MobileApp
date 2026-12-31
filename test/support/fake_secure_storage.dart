@@ -10,7 +10,6 @@ class FakeSecureStorage {
   static const _channel = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
 
   final Map<String, String> values = {};
-  final List<MethodCall> calls = [];
   bool failReads = false;
   bool failWrites = false;
 
