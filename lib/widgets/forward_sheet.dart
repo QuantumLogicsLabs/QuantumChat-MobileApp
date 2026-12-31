@@ -78,7 +78,7 @@ class _ForwardSheetBodyState extends State<_ForwardSheetBody> {
               (u) => u?.id == target.id,
               orElse: () => me,
             ) ?? me;
-        final mySet = await chat.storage.getCurrentKeySet(me.id);
+        final mySet = await chat.storage.getCurrentKeySet(me.id, publishedKeys: me.publicKeys);
         if (mySet.isEmpty || peer.publicKeys.isEmpty) {
           throw ApiException('Missing encryption keys');
         }

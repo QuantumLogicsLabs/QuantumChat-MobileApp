@@ -1,17 +1,49 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
 
 import '../crypto/key_storage.dart';
+import '../crypto/key_vault.dart';
 import '../crypto/qc_crypto.dart';
 import '../models/models.dart';
+import '../utils/mime.dart';
 
+/// Every failure, including being offline, surfaces as an [ApiException] with
+/// a message that can be shown to the user.
 class ApiClient {
-  ApiClient({required this.baseUrl, required this.storage});
+  ApiClient({required this.baseUrl, required this.storage, this.onSessionExpired, http.Client? client})
+      : _client = client ?? http.Client();
 
   String baseUrl;
   final KeyStorage storage;
+
+  /// Called when the server no longer accepts the current session.
+  final void Function()? onSessionExpired;
+
+  /// Shared so requests reuse one connection instead of a new TLS handshake each.
+  final http.Client _client;
+
+  // Vercel cold starts + emulator networking often exceed 20s.
+  static const _timeout = Duration(seconds: 45);
+  static const _uploadTimeout = Duration(minutes: 3);
+  static const _longestRateLimitWait = Duration(seconds: 30);
+
+  /// Vercel rejects larger request bodies, so bigger files go up in pieces.
+  static const _chunkSize = 4 * 1024 * 1024;
+
+  /// 401s from the server's session check. Any other 401 is a wrong password
+  /// or code and must not sign the user out.
+  static const _sessionErrors = {
+    'Missing authorization token',
+    'User not found',
+    'Session revoked or invalid',
+    'Invalid or expired token',
+  };
 
   Uri _uri(String path, [Map<String, String>? query]) {
     final root = baseUrl.replaceAll(RegExp(r'/$'), '');
@@ -28,68 +60,146 @@ class ApiClient {
     return headers;
   }
 
-  dynamic _decode(http.Response res) {
-    dynamic body;
+  /// [build] makes a new request for each attempt, because one can only be sent once.
+  Future<http.Response> _send(
+    http.BaseRequest Function() build, {
+    Duration timeout = _timeout,
+    bool waitOutRateLimit = true,
+  }) async {
+    for (var attempt = 0;; attempt++) {
+      final request = build();
+      final http.Response res;
+      try {
+        res = await Future(() async => http.Response.fromStream(await _client.send(request))).timeout(timeout);
+      } on TimeoutException {
+        throw ApiException('The server took too long to answer. Please try again.');
+      } on Exception catch (e) {
+        if (e is! IOException && e is! http.ClientException) rethrow;
+        // A kept-alive connection may have died while the app was in the background.
+        if (request.method == 'GET' && attempt == 0) continue;
+        throw ApiException("Can't reach the server. Check your internet connection and try again.");
+      }
+      // The server turned the request away unprocessed, so sending it again is safe.
+      if (res.statusCode == 429 && waitOutRateLimit && attempt < 2) {
+        final seconds = int.tryParse(res.headers['retry-after'] ?? res.headers['ratelimit-reset'] ?? '') ?? 5;
+        final wait = Duration(seconds: seconds, milliseconds: 300 + math.Random().nextInt(700));
+        if (wait <= _longestRateLimitWait) {
+          await Future<void>.delayed(wait);
+          continue;
+        }
+      }
+      final sentAuth = request.headers['Authorization'];
+      if (res.statusCode == 401 &&
+          sentAuth != null &&
+          sentAuth == _headers()['Authorization'] &&
+          _sessionErrors.contains(_errorText(res))) {
+        onSessionExpired?.call();
+      }
+      return res;
+    }
+  }
+
+  Future<http.Response> _request(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Map<String, dynamic>? body,
+    bool json = true,
+    bool waitOutRateLimit = true,
+  }) {
+    return _send(
+      () {
+        final request = http.Request(method, _uri(path, query))..headers.addAll(_headers(json: json));
+        if (body != null) request.body = jsonEncode(body);
+        return request;
+      },
+      waitOutRateLimit: waitOutRateLimit,
+    );
+  }
+
+  Future<dynamic> _multipart(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Map<String, String> fields = const {},
+    String fileField = 'file',
+    Uint8List? bytes,
+    String filename = 'file',
+    String? mimetype,
+  }) async {
+    final res = await _send(
+      () {
+        final request = http.MultipartRequest(method, _uri(path, query))
+          ..headers.addAll(_headers(json: false))
+          ..fields.addAll(fields);
+        if (bytes != null) {
+          request.files.add(http.MultipartFile.fromBytes(
+            fileField,
+            bytes,
+            filename: filename,
+            // The server checks this type and refuses photos sent without one.
+            contentType: MediaType.parse(mimetype ?? mimeTypeFor(filename, bytes: bytes)),
+          ));
+        }
+        return request;
+      },
+      timeout: _uploadTimeout,
+    );
+    return _decode(res);
+  }
+
+  static dynamic _json(http.Response res) {
     try {
-      body = jsonDecode(res.body);
+      return jsonDecode(res.body);
     } catch (_) {
-      body = null;
+      return null;
     }
-    if (res.statusCode >= 400) {
-      final error = body is Map ? (body['error'] as String? ?? 'Request failed') : 'Request failed';
-      throw ApiException(error, status: res.statusCode);
+  }
+
+  static String? _errorText(http.Response res) {
+    final body = _json(res);
+    final error = body is Map ? body['error'] : null;
+    return error is String && error.isNotEmpty ? error : null;
+  }
+
+  static String _fallbackError(int status) {
+    if (status == 413) return 'That file is too large for the server.';
+    if (status == 429) return 'The server is busy. Please try again in a minute.';
+    if (status >= 500) return 'The server had a problem. Please try again in a few moments.';
+    return 'The request failed ($status).';
+  }
+
+  dynamic _decode(http.Response res) {
+    final body = _json(res);
+    if (res.statusCode >= 400 || (body is Map && body['success'] == false)) {
+      throw ApiException(_errorText(res) ?? _fallbackError(res.statusCode), status: res.statusCode);
     }
-    if (body is Map && body['success'] == false) {
-      throw ApiException(body['error'] as String? ?? 'Request failed', status: res.statusCode);
+    if (body == null && res.body.trim().isNotEmpty) {
+      throw ApiException("The server address in Settings doesn't point to a QuantumChat server.");
     }
-    return body;
+    return body ?? const <String, dynamic>{};
   }
 
-  Future<dynamic> get(String path, {Map<String, String>? query}) async {
-    // Vercel cold starts + emulator networking often exceed 20s.
-    final res = await http.get(_uri(path, query), headers: _headers()).timeout(const Duration(seconds: 45));
-    return _decode(res);
-  }
+  Future<dynamic> get(String path, {Map<String, String>? query}) async =>
+      _decode(await _request('GET', path, query: query));
 
-  Future<dynamic> post(String path, [Map<String, dynamic>? body]) async {
-    final res = await http
-        .post(
-          _uri(path),
-          headers: _headers(),
-          body: body == null ? null : jsonEncode(body),
-        )
-        .timeout(const Duration(seconds: 20));
-    return _decode(res);
-  }
+  Future<dynamic> post(String path, [Map<String, dynamic>? body]) async =>
+      _decode(await _request('POST', path, body: body));
 
-  Future<dynamic> patch(String path, [Map<String, dynamic>? body]) async {
-    final res = await http.patch(
-      _uri(path),
-      headers: _headers(),
-      body: body == null ? null : jsonEncode(body),
-    );
-    return _decode(res);
-  }
+  Future<dynamic> patch(String path, [Map<String, dynamic>? body]) async =>
+      _decode(await _request('PATCH', path, body: body));
 
-  Future<dynamic> put(String path, [Map<String, dynamic>? body]) async {
-    final res = await http.put(
-      _uri(path),
-      headers: _headers(),
-      body: body == null ? null : jsonEncode(body),
-    );
-    return _decode(res);
-  }
+  Future<dynamic> put(String path, [Map<String, dynamic>? body]) async =>
+      _decode(await _request('PUT', path, body: body));
 
-  Future<dynamic> delete(String path) async {
-    final res = await http.delete(_uri(path), headers: _headers());
-    return _decode(res);
-  }
+  Future<dynamic> delete(String path, {Map<String, String>? query}) async =>
+      _decode(await _request('DELETE', path, query: query));
 
+  /// Downloads a file. Returns null only when the server says it doesn't exist.
   Future<Uint8List?> getBytes(String path) async {
-    final res = await http
-        .get(_uri(path), headers: _headers(json: false))
-        .timeout(const Duration(seconds: 45));
-    if (res.statusCode >= 400) return null;
+    final res = await _request('GET', path, json: false);
+    if (res.statusCode == 404 || res.statusCode == 410) return null;
+    if (res.statusCode >= 400) _decode(res);
     return res.bodyBytes;
   }
 
@@ -99,15 +209,16 @@ class ApiClient {
     required String password,
     required List<String> publicKeys,
   }) async {
-    final body = _decode(await http.post(
-      _uri('/auth/register'),
-      headers: _headers(),
-      body: jsonEncode({
+    final body = _decode(await _request(
+      'POST',
+      '/auth/register',
+      body: {
         'username': username,
         'email': email,
         'password': password,
         'publicKeys': publicKeys,
-      }),
+      },
+      waitOutRateLimit: false,
     ));
     return body['data'] as Map<String, dynamic>;
   }
@@ -118,15 +229,16 @@ class ApiClient {
     required String deviceLabel,
     bool rememberMe = true,
   }) async {
-    final body = _decode(await http.post(
-      _uri('/auth/login'),
-      headers: _headers(),
-      body: jsonEncode({
+    final body = _decode(await _request(
+      'POST',
+      '/auth/login',
+      body: {
         'email': email,
         'password': password,
         'deviceLabel': deviceLabel,
         'rememberMe': rememberMe,
-      }),
+      },
+      waitOutRateLimit: false,
     ));
     return body['data'] as Map<String, dynamic>;
   }
@@ -212,6 +324,19 @@ class ApiClient {
     final body = await get('/users/me/public-keys');
     return (body['data'] as Map<String, dynamic>?) ?? {};
   }
+
+  /// The account's passphrase-protected key backup, or null if it has none.
+  Future<KeyVaultRecord?> getKeyVault() async {
+    try {
+      final body = await get('/users/me/vault');
+      return KeyVaultRecord.fromJson(body['data'] as Map<String, dynamic>);
+    } on ApiException catch (e) {
+      if (e.status == 404) return null;
+      rethrow;
+    }
+  }
+
+  Future<void> putKeyVault(KeyVaultRecord record) async => put('/users/me/vault', record.toJson());
 
   Future<QcUser> updatePublicKeys(List<String> publicKeys) async {
     final body = await patch('/users/me/public-keys', {'publicKeys': publicKeys});
@@ -346,13 +471,8 @@ class ApiClient {
     return (body['data'] as Map<String, dynamic>?) ?? {};
   }
 
-  Future<QcUser> uploadAvatar(Uint8List bytes, {String filename = 'avatar.jpg', String mime = 'image/jpeg'}) async {
-    final request = http.MultipartRequest('POST', _uri('/users/me/avatar'));
-    request.headers.addAll(_headers(json: false));
-    request.files.add(http.MultipartFile.fromBytes('avatar', bytes, filename: filename));
-    final streamed = await request.send();
-    final res = await http.Response.fromStream(streamed);
-    final body = _decode(res);
+  Future<QcUser> uploadAvatar(Uint8List bytes, {String filename = 'avatar.jpg'}) async {
+    final body = await _multipart('POST', '/users/me/avatar', fileField: 'avatar', bytes: bytes, filename: filename);
     return QcUser.fromJson(body['data'] as Map<String, dynamic>);
   }
 
@@ -473,13 +593,7 @@ class ApiClient {
   }
 
   Future<void> deleteMessage(String id, {bool forEveryone = false}) async {
-    final res = await http.delete(
-      _uri('/messages/$id').replace(queryParameters: {
-        if (forEveryone) 'forEveryone': 'true',
-      }),
-      headers: _headers(),
-    );
-    _decode(res);
+    await delete('/messages/$id', query: forEveryone ? const {'forEveryone': 'true'} : null);
   }
 
   Future<Map<String, dynamic>> getMessageInfo(String id) async {
@@ -537,11 +651,33 @@ class ApiClient {
     return body['data'] as Map<String, dynamic>;
   }
 
-  Future<List<Map<String, dynamic>>> syncMessages({String? since}) async {
-    final query = <String, String>{};
-    if (since != null) query['since'] = since;
-    final body = await get('/messages/sync', query: query);
-    return (body['data'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>();
+  /// Messages since [since]. Pass the returned cursor next time: it comes from
+  /// the server's clock, so a wrong phone clock can't skip messages.
+  Future<({List<Map<String, dynamic>> rows, String? cursor, bool hasMore})> syncMessages({String? since}) async {
+    final body = await get('/messages/sync', query: since == null ? null : {'since': since});
+    final meta = body['meta'] as Map? ?? const {};
+    return (
+      rows: (body['data'] as List<dynamic>? ?? []).cast<Map<String, dynamic>>(),
+      cursor: meta['cursor']?.toString(),
+      hasMore: meta['hasMore'] == true,
+    );
+  }
+
+  /// Stands in for the realtime socket: reports what this user is doing and
+  /// returns who is online and typing.
+  Future<Map<String, dynamic>> presenceHeartbeat({
+    String? typingTo,
+    String? typingGroupId,
+    String? watchPeerId,
+    String? watchGroupId,
+  }) async {
+    final body = await post('/presence/heartbeat', {
+      if (typingTo != null) 'typingTo': typingTo,
+      if (typingGroupId != null) 'typingGroupId': typingGroupId,
+      if (watchPeerId != null) 'watchPeerId': watchPeerId,
+      if (watchGroupId != null) 'watchGroupId': watchGroupId,
+    });
+    return (body['data'] as Map<String, dynamic>?) ?? {};
   }
 
   Future<List<Map<String, dynamic>>> searchGifs(String q) async {
@@ -571,20 +707,23 @@ class ApiClient {
     int? ttlMs,
     bool allowReplies = true,
   }) async {
-    final request = http.MultipartRequest('POST', _uri('/stories'));
-    request.headers.addAll(_headers(json: false));
-    request.fields['sealed'] = 'false';
-    request.fields['mediaType'] = mediaType;
-    request.fields['mimetype'] = mimetype;
-    request.fields['status'] = status;
-    request.fields['allowReplies'] = allowReplies ? 'true' : 'false';
-    if (publishAt != null && publishAt.isNotEmpty) request.fields['publishAt'] = publishAt;
-    if (caption != null && caption.isNotEmpty) request.fields['caption'] = caption;
-    if (ttlMs != null) request.fields['ttlMs'] = '$ttlMs';
-    request.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
-    final streamed = await request.send();
-    final res = await http.Response.fromStream(streamed);
-    final body = _decode(res);
+    final body = await _multipart(
+      'POST',
+      '/stories',
+      fields: {
+        'sealed': 'false',
+        'mediaType': mediaType,
+        'mimetype': mimetype,
+        'status': status,
+        'allowReplies': '$allowReplies',
+        if (publishAt != null && publishAt.isNotEmpty) 'publishAt': publishAt,
+        if (caption != null && caption.isNotEmpty) 'caption': caption,
+        if (ttlMs != null) 'ttlMs': '$ttlMs',
+      },
+      bytes: bytes,
+      filename: filename,
+      mimetype: mimetype,
+    );
     return StoryItem.fromJson(body['data'] as Map<String, dynamic>);
   }
 
@@ -682,12 +821,7 @@ class ApiClient {
   }
 
   Future<HighlightItem> createHighlight({required String name}) async {
-    final request = http.MultipartRequest('POST', _uri('/highlights'));
-    request.headers.addAll(_headers(json: false));
-    request.fields['name'] = name;
-    final streamed = await request.send();
-    final res = await http.Response.fromStream(streamed);
-    final body = _decode(res);
+    final body = await _multipart('POST', '/highlights', fields: {'name': name});
     return HighlightItem.fromJson(body['data'] as Map<String, dynamic>);
   }
 
@@ -701,15 +835,18 @@ class ApiClient {
     String? caption,
     String? mediaType,
   }) async {
-    final request = http.MultipartRequest('POST', _uri('/highlights/$highlightId/items'));
-    request.headers.addAll(_headers(json: false));
-    if (sourceStoryId != null) request.fields['sourceStoryId'] = sourceStoryId;
-    if (caption != null) request.fields['caption'] = caption;
-    if (mediaType != null) request.fields['mediaType'] = mediaType;
-    request.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
-    final streamed = await request.send();
-    final res = await http.Response.fromStream(streamed);
-    final body = _decode(res);
+    final body = await _multipart(
+      'POST',
+      '/highlights/$highlightId/items',
+      fields: {
+        if (sourceStoryId != null) 'sourceStoryId': sourceStoryId,
+        if (caption != null) 'caption': caption,
+        if (mediaType != null) 'mediaType': mediaType,
+      },
+      bytes: bytes,
+      filename: filename,
+      mimetype: mimetype,
+    );
     return HighlightItem.fromJson(body['data'] as Map<String, dynamic>);
   }
 
@@ -824,15 +961,48 @@ class ApiClient {
     Uint8List bytes,
     String filename,
   ) async {
-    final request = http.MultipartRequest(
-      'PUT',
-      _uri('/attachments/pending/$pendingUploadId/bytes', {'slot': slot}),
-    );
-    request.headers.addAll(_headers(json: false));
-    request.files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
-    final streamed = await request.send();
-    final res = await http.Response.fromStream(streamed);
-    _decode(res);
+    final base = '/attachments/pending/$pendingUploadId';
+    if (bytes.length <= _chunkSize) {
+      await _multipart(
+        'PUT',
+        '$base/bytes',
+        query: {'slot': slot},
+        bytes: bytes,
+        filename: filename,
+        // Encrypted, so the original file type says nothing about these bytes.
+        mimetype: 'application/octet-stream',
+      );
+      return;
+    }
+
+    final total = (bytes.length / _chunkSize).ceil();
+    var next = 0;
+    Future<void> sendChunks() async {
+      while (next < total) {
+        final index = next++;
+        final chunk = Uint8List.sublistView(
+          bytes,
+          index * _chunkSize,
+          math.min((index + 1) * _chunkSize, bytes.length),
+        );
+        try {
+          _decode(await _send(
+            () => http.Request(
+              'PUT',
+              _uri('$base/chunk', {'slot': slot, 'chunkIndex': '$index', 'totalChunks': '$total'}),
+            )
+              ..headers.addAll({..._headers(json: false), 'Content-Type': 'application/octet-stream'})
+              ..bodyBytes = chunk,
+            timeout: _uploadTimeout,
+          ));
+        } catch (_) {
+          next = total; // Stops the other senders too.
+          rethrow;
+        }
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < math.min(4, total); i++) sendChunks()]);
   }
 
   Future<Uint8List?> downloadAttachmentRaw(String id) async => getBytes('/attachments/$id/raw');
@@ -849,13 +1019,13 @@ class ApiClient {
     return body['data'] as Map<String, dynamic>;
   }
 
-  /// Pin a message in a group.
   /// Command Center hub mutation: `{action: add|update|remove|toggle, section: tasks|links|notes, ...}`.
   Future<QcGroup> updateCommandCenter(String groupId, Map<String, dynamic> payload) async {
     final body = await patch('/groups/$groupId/command-center', payload);
     return QcGroup.fromJson(body['data'] as Map<String, dynamic>);
   }
 
+  /// Pin a message in a group.
   Future<void> pinGroupMessage(String groupId, String messageId) async {
     await post('/groups/$groupId/pins/$messageId');
   }
@@ -863,19 +1033,6 @@ class ApiClient {
   /// Unpin a message in a group.
   Future<void> unpinGroupMessage(String groupId, String messageId) async {
     await delete('/groups/$groupId/pins/$messageId');
-  }
-
-  // TODO: Backend does not have star/unstar endpoints yet.
-  // These are placeholders for when the backend adds them.
-  // Future<void> starMessage(String messageId) async {
-  //   await post('/messages/$messageId/star');
-  // }
-  // Future<void> unstarMessage(String messageId) async {
-  //   await delete('/messages/$messageId/star');
-  // }
-
-  Future<void> markViewOnceOpened(String messageId) async {
-    await post('/messages/$messageId/view-once');
   }
 
   String avatarUrl(String userId) => '${baseUrl.replaceAll(RegExp(r'/$'), '')}/users/$userId/avatar';
@@ -887,13 +1044,8 @@ class ApiClient {
     return QcGroup.fromJson(body['data'] as Map<String, dynamic>);
   }
 
-  Future<QcGroup> uploadGroupPhoto(String groupId, Uint8List bytes, {String filename = 'photo.jpg', String mime = 'image/jpeg'}) async {
-    final request = http.MultipartRequest('POST', _uri('/groups/$groupId/photo'));
-    request.headers.addAll(_headers(json: false));
-    request.files.add(http.MultipartFile.fromBytes('photo', bytes, filename: filename));
-    final streamed = await request.send();
-    final res = await http.Response.fromStream(streamed);
-    final body = _decode(res);
+  Future<QcGroup> uploadGroupPhoto(String groupId, Uint8List bytes, {String filename = 'photo.jpg'}) async {
+    final body = await _multipart('POST', '/groups/$groupId/photo', fileField: 'photo', bytes: bytes, filename: filename);
     return QcGroup.fromJson(body['data'] as Map<String, dynamic>);
   }
 

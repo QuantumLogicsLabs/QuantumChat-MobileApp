@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -46,6 +48,33 @@ class KeyringEntry {
       );
 }
 
+/// The phone's secure storage failed or never answered, so nothing is known
+/// about which keys it holds. Never treat this as "no keys".
+class KeyringUnavailableException implements Exception {
+  const KeyringUnavailableException([this.cause]);
+  final Object? cause;
+
+  @override
+  String toString() => "This phone's secure storage didn't respond. Your encryption keys were not changed.";
+}
+
+enum KeyringStatus {
+  /// Not checked yet.
+  unknown,
+
+  /// This phone holds every key the account currently publishes.
+  ready,
+
+  /// This phone holds keys for the account, but not all of the current ones.
+  outdated,
+
+  /// This phone holds no keys for the account.
+  missing,
+
+  /// Secure storage could not be read.
+  unavailable,
+}
+
 class ConversationActivity {
   const ConversationActivity({required this.at, this.from});
   final String at;
@@ -56,14 +85,21 @@ class KeyStorage {
   KeyStorage._();
   static final KeyStorage instance = KeyStorage._();
 
-  // encryptedSharedPreferences can ANR / hang on some Android emulators.
-  // resetOnError recovers from a corrupt keystore instead of freezing startup.
+  @visibleForTesting
+  KeyStorage.forTesting();
+
+  // resetOnError must stay off: it makes the plugin delete every account's
+  // private keys as soon as one read or write fails, and nobody can recover them.
   final FlutterSecureStorage _secure = const FlutterSecureStorage(
-    aOptions: AndroidOptions(
-      encryptedSharedPreferences: true,
-      resetOnError: true,
-    ),
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
   );
+
+  /// The first access after launch can take several seconds on slow phones.
+  static const _secureTimeout = Duration(seconds: 15);
+
+  final Map<String, List<KeyringEntry>> _rings = {};
+  final Map<String, Future<List<KeyringEntry>>> _pendingReads = {};
+  Future<void> _lastWrite = Future.value();
 
   SharedPreferences? _prefs;
 
@@ -79,65 +115,115 @@ class KeyStorage {
     return p;
   }
 
+  Future<T> _guard<T>(Future<T> Function() access) async {
+    try {
+      return await access().timeout(_secureTimeout);
+    } catch (e) {
+      throw KeyringUnavailableException(e);
+    }
+  }
+
+  /// Every key pair this phone has held for the account, oldest first.
+  /// Throws [KeyringUnavailableException] when storage can't be read.
   Future<List<KeyringEntry>> getKeyring(String userId) async {
-    final raw = await _secure
-        .read(key: _keyringPrefix + userId)
-        .timeout(const Duration(seconds: 3), onTimeout: () => null);
-    if (raw == null || raw.isEmpty) return [];
-    final list = jsonDecode(raw) as List<dynamic>;
-    return list.map((e) => KeyringEntry.fromJson(e as Map<String, dynamic>)).toList();
+    final cached = _rings[userId];
+    if (cached != null) return cached;
+    final pending = _pendingReads[userId] ??= _guard(() async {
+      final raw = await _secure.read(key: _keyringPrefix + userId);
+      if (raw == null || raw.isEmpty) return const <KeyringEntry>[];
+      final list = jsonDecode(raw) as List<dynamic>;
+      return List<KeyringEntry>.unmodifiable(
+        list.map((e) => KeyringEntry.fromJson(e as Map<String, dynamic>)),
+      );
+    });
+    try {
+      return _rings[userId] = await pending;
+    } finally {
+      unawaited(_pendingReads.remove(userId));
+    }
   }
 
-  Future<void> addKeySetToRing(String userId, List<KeyPairHex> keyPairs) async {
-    final ring = await getKeyring(userId);
-    final createdAt = DateTime.now().millisecondsSinceEpoch;
-    ring.addAll(
-      keyPairs.map(
-        (k) => KeyringEntry(
-          publicKey: k.publicKey.toLowerCase(),
-          secretKey: k.secretKey,
-          createdAt: createdAt,
-        ),
-      ),
-    );
-    await _secure.write(key: _keyringPrefix + userId, value: jsonEncode(ring.map((e) => e.toJson()).toList()));
+  /// Adds a key set as the account's newest one and keeps all earlier keys,
+  /// which are still needed to read older messages.
+  Future<void> addKeySetToRing(String userId, List<KeyPairHex> keyPairs) {
+    return _lastWrite = _lastWrite.catchError((_) {}).then((_) async {
+      // Throws if the existing keys can't be read, so they are never overwritten.
+      final ring = await getKeyring(userId);
+      final createdAt = DateTime.now().millisecondsSinceEpoch;
+      final added = [
+        for (final k in keyPairs)
+          KeyringEntry(publicKey: k.publicKey.toLowerCase(), secretKey: k.secretKey, createdAt: createdAt),
+      ];
+      final addedKeys = added.map((k) => k.publicKey).toSet();
+      final next = List<KeyringEntry>.unmodifiable([
+        ...ring.where((k) => !addedKeys.contains(k.publicKey)),
+        ...added,
+      ]);
+      final value = jsonEncode(next.map((e) => e.toJson()).toList());
+      await _guard(() => _secure.write(key: _keyringPrefix + userId, value: value));
+      final saved = await _guard(() => _secure.read(key: _keyringPrefix + userId));
+      if (saved != value) throw const KeyringUnavailableException('saved keys did not read back');
+      _rings[userId] = next;
+    });
   }
 
-  Future<List<KeyringEntry>> getCurrentKeySet(String userId, [int size = keySetSize]) async {
+  /// Proves keys can be saved before an account is created that depends on them.
+  Future<void> ensureKeysCanBeSaved() async {
+    const key = 'qc_storage_check';
+    final value = '${DateTime.now().microsecondsSinceEpoch}';
+    await _guard(() => _secure.write(key: key, value: value));
+    final saved = await _guard(() => _secure.read(key: key));
+    if (saved != value) throw const KeyringUnavailableException('storage check did not read back');
+    await _guard(() => _secure.delete(key: key));
+  }
+
+  /// The keys to use for the account now: the ones it publishes, or the newest
+  /// set on this phone when none of those are here.
+  Future<List<KeyringEntry>> getCurrentKeySet(String userId, {List<String> publishedKeys = const []}) async {
     final ring = await getKeyring(userId);
-    if (ring.length <= size) return ring;
-    return ring.sublist(ring.length - size);
+    final published = publishedKeys.map((k) => k.toLowerCase()).toSet();
+    final current = ring.where((k) => published.contains(k.publicKey)).toList();
+    if (current.isNotEmpty) return current;
+    return ring.length <= keySetSize ? ring : ring.sublist(ring.length - keySetSize);
   }
 
   Future<String?> findSecretKeyForPublicKey(String userId, String? publicKeyHex) async {
     if (publicKeyHex == null || publicKeyHex.isEmpty) return null;
     final target = publicKeyHex.toLowerCase();
-    final ring = await getKeyring(userId);
-    for (final k in ring) {
+    for (final k in await getKeyring(userId)) {
       if (k.publicKey == target) return k.secretKey;
     }
     return null;
   }
 
-  Future<bool> hasKeyring(String userId) async {
-    return (await getKeyring(userId)).isNotEmpty;
-  }
-
-  Future<bool> keyringMatchesPublishedKeys(String userId, List<String> serverPublicKeys) async {
-    final serverKeys = serverPublicKeys.map((k) => k.toLowerCase()).where((k) => k.isNotEmpty).toList();
-    if (serverKeys.isEmpty) return false;
-    // One secure-storage read — never N reads (that stalls emulators at launch).
-    final ring = await getKeyring(userId);
-    if (ring.isEmpty) return false;
-    final local = ring.map((k) => k.publicKey).toSet();
-    for (final pub in serverKeys) {
-      if (!local.contains(pub)) return false;
+  Future<KeyringStatus> keyringStatus(String userId, List<String> publishedKeys) async {
+    final List<KeyringEntry> ring;
+    try {
+      ring = await getKeyring(userId);
+    } on KeyringUnavailableException catch (e) {
+      debugPrint('keyring: secure storage unavailable (${e.cause})');
+      return KeyringStatus.unavailable;
     }
-    return true;
+    final local = ring.map((k) => k.publicKey).toSet();
+    final published = publishedKeys.map((k) => k.toLowerCase()).where((k) => k.isNotEmpty).toSet();
+    final matched = published.where(local.contains).length;
+    debugPrint('keyring: ${ring.length} keys on this phone, $matched of ${published.length} current keys found');
+    if (ring.isEmpty) return KeyringStatus.missing;
+    if (matched == published.length) return KeyringStatus.ready;
+    return KeyringStatus.outdated;
   }
 
-  Future<void> clearKeyring(String userId) async {
-    await _secure.delete(key: _keyringPrefix + userId);
+  /// Drops decrypted keys from memory on logout. The saved copies stay.
+  void forgetCachedKeys() {
+    _rings.clear();
+    _pendingReads.clear();
+  }
+
+  /// Deletes the saved keys of every account on this phone. Only for storage
+  /// that can no longer be read, and only after the user confirmed it.
+  Future<void> eraseAllKeys() async {
+    await _guard(_secure.deleteAll);
+    forgetCachedKeys();
   }
 
   Future<void> saveSession(String token, Map<String, dynamic> user, [String? sessionId]) async {

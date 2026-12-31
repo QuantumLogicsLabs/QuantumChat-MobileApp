@@ -61,9 +61,8 @@ class QcSocket {
 
   void on(String event, SocketEventHandler handler) {
     final list = _handlers.putIfAbsent(event, () => []);
-    if (!list.contains(handler)) {
-      list.add(handler);
-    }
+    if (list.contains(handler)) return;
+    list.add(handler);
     _socket?.on(event, handler);
   }
 

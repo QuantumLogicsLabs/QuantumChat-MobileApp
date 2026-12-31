@@ -122,7 +122,10 @@ class _RootGateState extends State<_RootGate> {
     }
 
     if (auth.user == null) return const LandingScreen();
-    if (!auth.hasLocalKeyring) return const UnlockKeysScreen();
-    return const ChatHomeScreen();
+    return switch (auth.keyring) {
+      KeyringStatus.ready => const ChatHomeScreen(),
+      KeyringStatus.unknown => const _BootScreen(message: 'Checking your encryption keys…'),
+      _ => const UnlockKeysScreen(),
+    };
   }
 }
