@@ -308,7 +308,7 @@ class KeyStorage {
   Future<void> markConversationRead(String userId, String conversationKey) {
     return prefs.setString(
       '$_readPrefix${userId}_$conversationKey',
-      DateTime.now().toUtc().toIso8601String(),
+      getConversationActivity(userId, conversationKey)?.at ?? DateTime.now().toUtc().toIso8601String(),
     );
   }
 
