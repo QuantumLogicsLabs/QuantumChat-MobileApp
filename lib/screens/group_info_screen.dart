@@ -134,7 +134,6 @@ class _GroupInfoScreenState extends State<GroupInfoScreen> {
             widget.groupId,
             bytes,
             filename: file.name,
-            mime: file.mimeType ?? 'image/jpeg',
           );
       AvatarCache.instance.bust(widget.groupId);
       await _load();

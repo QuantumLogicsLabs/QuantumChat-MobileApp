@@ -1,15 +1,11 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
-import 'package:share_plus/share_plus.dart';
 
-import '../crypto/qc_crypto.dart';
 import '../state/auth_controller.dart';
 import '../state/theme_controller.dart';
 import '../widgets/brand_logo.dart';
 import '../widgets/common.dart';
+import 'key_backup_screen.dart';
 import 'login_screen.dart';
 
 class RegisterScreen extends StatefulWidget {
@@ -24,8 +20,13 @@ class _RegisterScreenState extends State<RegisterScreen> {
   final email = TextEditingController();
   final password = TextEditingController();
   bool showPassword = false;
-  bool showBackup = false;
-  bool keysShared = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Don't show an error left over from the login page.
+    context.read<AuthController>().error = null;
+  }
 
   @override
   void dispose() {
@@ -37,12 +38,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
   Future<void> _submit() async {
     final auth = context.read<AuthController>();
+    String? problem;
     if (username.text.trim().length < 3) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Usernames must be at least 3 characters.')));
-      return;
+      problem = 'Usernames must be at least 3 characters.';
+    } else if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(email.text.trim())) {
+      problem = 'Enter a valid email address.';
+    } else if (password.text.length < 8) {
+      problem = 'Passwords must be at least 8 characters.';
     }
-    if (password.text.length < 8) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Passwords must be at least 8 characters.')));
+    if (problem != null) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(problem)));
       return;
     }
     final ok = await auth.register(
@@ -50,69 +55,16 @@ class _RegisterScreenState extends State<RegisterScreen> {
       email: email.text.trim(),
       password: password.text,
     );
-    if (ok) setState(() => showBackup = true);
-  }
-
-  Future<void> _shareKeys() async {
-    final auth = context.read<AuthController>();
-    final keys = auth.lastGeneratedKeySet;
-    final user = auth.user;
-    if (keys == null || user == null) return;
-    final content = formatKeyFile(
-      username: user.username,
-      email: user.email ?? email.text.trim(),
-      secretKeys: keys.map((k) => k.secretKey).toList(),
+    if (!ok || !mounted) return;
+    await Navigator.of(context).pushReplacement(
+      MaterialPageRoute<void>(builder: (_) => const KeyBackupScreen(justCreated: true)),
     );
-    final dir = await getTemporaryDirectory();
-    final file = File('${dir.path}/keys.txt');
-    await file.writeAsString(content);
-    await Share.shareXFiles([XFile(file.path, mimeType: 'text/plain')], text: 'QuantumChat private keys');
-    setState(() => keysShared = true);
   }
 
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthController>();
     final colors = context.watch<ThemeController>().colors;
-
-    if (showBackup && auth.user != null) {
-      return Scaffold(
-        body: SafeArea(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              children: [
-                const SizedBox(height: 24),
-                Icon(Icons.warning_amber_rounded, color: colors.error, size: 48),
-                const SizedBox(height: 16),
-                Text(
-                  'Backup your encryption keys',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: colors.textPrimary, fontSize: 24, fontWeight: FontWeight.w800),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  'If you lose these keys, you will lose access to all your messages. They cannot be recovered by the server.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: colors.error, height: 1.4),
-                ),
-                const Spacer(),
-                QcPrimaryButton(
-                  label: keysShared ? 'Continue to chat' : 'Save keys.txt',
-                  onPressed: keysShared ? () => Navigator.of(context).popUntil((r) => r.isFirst) : _shareKeys,
-                ),
-                if (!keysShared)
-                  TextButton(
-                    onPressed: () => Navigator.of(context).popUntil((r) => r.isFirst),
-                    child: Text('Skip for now', style: TextStyle(color: colors.textMuted)),
-                  ),
-                const SizedBox(height: 12),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
 
     return Scaffold(
       body: SafeArea(
