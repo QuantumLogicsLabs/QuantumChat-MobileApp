@@ -230,6 +230,7 @@ class QcUser {
     DateTime? dateOfBirth,
     String? timezone,
     Map<String, String>? transliteratedNames,
+    DateTime? lastLoginAt,
   }) {
     return QcUser(
       id: id,
