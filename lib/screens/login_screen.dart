@@ -46,20 +46,28 @@ class _LoginScreenState extends State<LoginScreen> {
         );
         return;
       }
-      await auth.verify2fa(totp.text.trim());
+      if (await auth.verify2fa(totp.text.trim())) await _signedIn(auth);
       return;
     }
-    if (email.text.trim().isEmpty || password.text.isEmpty) return;
+    if (email.text.trim().isEmpty || password.text.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Enter your email and password.')),
+      );
+      return;
+    }
     final ok = await auth.login(
       email: email.text.trim(),
       password: password.text,
       rememberMe: rememberMe,
     );
-    if (ok && rememberMe) {
-      await auth.storage.setRememberedEmail(email.text.trim());
-    } else if (ok) {
-      await auth.storage.setRememberedEmail(null);
-    }
+    if (ok) await _signedIn(auth);
+  }
+
+  /// This page sits on top of the root page, which now shows the inbox, so it
+  /// has to close itself or a successful login looks like nothing happened.
+  Future<void> _signedIn(AuthController auth) async {
+    await auth.storage.setRememberedEmail(rememberMe ? email.text.trim() : null);
+    if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
   }
 
   @override
