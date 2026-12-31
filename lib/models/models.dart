@@ -1019,6 +1019,9 @@ class ApiException implements Exception {
   ApiException(this.message, {this.status, this.code});
   final String message;
   final int? status;
+
+  /// The server's own name for the problem, such as `NOT_FRIENDS`.
+  final String? code;
   @override
   String toString() => message;
 }
