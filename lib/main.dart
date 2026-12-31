@@ -21,17 +21,15 @@ Future<void> main() async {
   };
 
   final storage = KeyStorage.instance;
-  try {
-    await storage.init().timeout(const Duration(seconds: 5));
-  } catch (e) {
-    debugPrint('KeyStorage.init slow/failed: $e');
-  }
   final socket = QcSocket();
   final theme = ThemeController(storage);
+  var themeLoaded = false;
   try {
+    await storage.init().timeout(const Duration(seconds: 5));
     await theme.load();
+    themeLoaded = true;
   } catch (e) {
-    debugPrint('Theme load failed: $e');
+    debugPrint('Settings not ready at launch: $e');
   }
   final auth = AuthController(storage: storage, socket: socket);
 
@@ -60,5 +58,7 @@ Future<void> main() async {
   );
 
   // Fire-and-forget so secure-storage / network cannot stall the UI isolate.
-  unawaited(auth.bootstrap());
+  unawaited(auth.bootstrap().then((_) {
+    if (!themeLoaded && auth.ready) unawaited(theme.load());
+  }));
 }

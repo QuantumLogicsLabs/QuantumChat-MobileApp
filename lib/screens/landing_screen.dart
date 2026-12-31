@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../state/auth_controller.dart';
 import '../state/theme_controller.dart';
 import '../theme/qc_theme.dart';
 import '../widgets/brand_logo.dart';
@@ -13,6 +14,7 @@ class LandingScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = context.watch<ThemeController>().colors;
+    final notice = context.select<AuthController, String?>((auth) => auth.notice);
     return Scaffold(
       body: Container(
         decoration: BoxDecoration(
@@ -57,6 +59,14 @@ class LandingScreen extends StatelessWidget {
                   ),
                 ],
               ),
+              if (notice != null) ...[
+                const SizedBox(height: 20),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(color: colors.accentMuted, borderRadius: BorderRadius.circular(12)),
+                  child: Text(notice, style: TextStyle(color: colors.textPrimary, height: 1.4)),
+                ),
+              ],
               const SizedBox(height: 48),
               const BrandLogo(size: 64),
               const SizedBox(height: 20),
