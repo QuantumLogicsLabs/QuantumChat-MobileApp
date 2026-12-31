@@ -161,7 +161,9 @@ class ApiClient {
 
   static String? _errorText(http.Response res) {
     final body = _json(res);
-    final error = body is Map ? body['error'] : null;
+    if (body is! Map) return null;
+    final data = body['data'];
+    final error = body['error'] ?? (data is Map ? data['reason'] : null);
     return error is String && error.isNotEmpty ? error : null;
   }
 
