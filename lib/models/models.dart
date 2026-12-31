@@ -1016,7 +1016,7 @@ class LiveStreamInfo {
 }
 
 class ApiException implements Exception {
-  ApiException(this.message, {this.status});
+  ApiException(this.message, {this.status, this.code});
   final String message;
   final int? status;
   @override
