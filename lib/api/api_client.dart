@@ -268,10 +268,6 @@ class ApiClient {
     return (body['data'] as Map<String, dynamic>?) ?? {};
   }
 
-  Future<void> resetPassword({required String token, required String newPassword}) async {
-    await post('/auth/reset-password', {'token': token, 'newPassword': newPassword});
-  }
-
   Future<Map<String, dynamic>> resendVerification() async {
     final body = await post('/auth/resend-verification');
     return (body['data'] as Map<String, dynamic>?) ?? {};

@@ -25,7 +25,9 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   void initState() {
     super.initState();
-    final remembered = context.read<AuthController>().storage.getRememberedEmail();
+    // Don't show an error left over from the registration page.
+    final auth = context.read<AuthController>()..error = null;
+    final remembered = auth.storage.getRememberedEmail();
     if (remembered != null) email.text = remembered;
   }
 
@@ -117,6 +119,8 @@ class _LoginScreenState extends State<LoginScreen> {
               TextField(
                 controller: email,
                 keyboardType: TextInputType.emailAddress,
+                textInputAction: TextInputAction.next,
+                autocorrect: false,
                 autofillHints: const [AutofillHints.email],
                 decoration: const InputDecoration(
                   hintText: 'name@example.com',
@@ -140,6 +144,8 @@ class _LoginScreenState extends State<LoginScreen> {
               TextField(
                 controller: password,
                 obscureText: !showPassword,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _submit(),
                 autofillHints: const [AutofillHints.password],
                 decoration: InputDecoration(
                   hintText: 'Your password',

@@ -206,7 +206,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       final updated = await context.read<AuthController>().api.uploadAvatar(
             bytes,
             filename: file.name,
-            mime: file.mimeType ?? 'image/jpeg',
           );
       if (!mounted) return;
       AvatarCache.instance.bust(updated.id);
