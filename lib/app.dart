@@ -21,37 +21,6 @@ class QuantumChatApp extends StatelessWidget {
       title: 'QuantumChat',
       debugShowCheckedModeBanner: false,
       theme: QcTheme.material(theme.colors),
-      // Never show a silent black failure — surface the error brightly.
-      builder: (context, child) {
-        ErrorWidget.builder = (details) {
-          return Material(
-            color: const Color(0xFF1A0A0A),
-            child: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: ListView(
-                  children: [
-                    const Text(
-                      'QuantumChat hit an error',
-                      style: TextStyle(
-                        color: Color(0xFFFF6B6B),
-                        fontSize: 20,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      details.exceptionAsString(),
-                      style: const TextStyle(color: Colors.white70, fontSize: 13),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        };
-        return child ?? const SizedBox.shrink();
-      },
       home: const _RootGate(),
     );
   }
