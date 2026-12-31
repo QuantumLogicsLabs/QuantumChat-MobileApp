@@ -14,7 +14,6 @@ import 'auth_controller.dart';
 
 class ChatController extends ChangeNotifier {
   ChatController({required this.auth, required this.storage, required this.socket}) {
-    auth.onSocketConnected = _onSocketReady;
     socket.addConnectListener(_onSocketReady);
     _ai = QuantumAiClient(storage: storage);
   }
@@ -73,7 +72,6 @@ class ChatController extends ChangeNotifier {
   void notify() => notifyListeners();
 
   Future<void> start() async {
-    auth.onSocketConnected = _onSocketReady;
     _ensureSocketHandlers();
     _started = true;
     if (filter == 'people') filter = 'discover';
@@ -1320,7 +1318,7 @@ class ChatController extends ChangeNotifier {
     if (peer.publicKeys.isEmpty) {
       throw ApiException('Missing QuantumAI encryption keys');
     }
-    final mySet = await storage.getCurrentKeySet(me.id);
+    final mySet = await storage.getCurrentKeySet(me.id, publishedKeys: me.publicKeys);
     if (mySet.isEmpty) {
       throw ApiException('Missing your encryption keys');
     }
@@ -1487,7 +1485,7 @@ class ChatController extends ChangeNotifier {
       throw ApiException("Can't react — missing this user's encryption keys");
     }
 
-    final mySet = await storage.getCurrentKeySet(me.id);
+    final mySet = await storage.getCurrentKeySet(me.id, publishedKeys: me.publicKeys);
     if (mySet.isEmpty) {
       throw ApiException('Import your encryption keys before reacting');
     }
@@ -1602,7 +1600,7 @@ class ChatController extends ChangeNotifier {
         messages = [...messages, msg];
       } else {
         final peer = conv.peer ?? users.cast<QcUser?>().firstWhere((u) => u?.id == conv.id, orElse: () => me) ?? me;
-        final mySet = await storage.getCurrentKeySet(me.id);
+        final mySet = await storage.getCurrentKeySet(me.id, publishedKeys: me.publicKeys);
         if (mySet.isEmpty || peer.publicKeys.isEmpty) {
           throw ApiException('Missing encryption keys for this conversation');
         }
@@ -1752,7 +1750,7 @@ class ChatController extends ChangeNotifier {
         }
       } else {
         final peer = conv.peer ?? me;
-        final mySet = await storage.getCurrentKeySet(me.id);
+        final mySet = await storage.getCurrentKeySet(me.id, publishedKeys: me.publicKeys);
         payload = {
           'forRecipient': sealMessage(text.trim(), pickRandom(peer.publicKeys)).toJson(),
           'forSender': sealMessage(text.trim(), pickRandom(mySet.map((k) => k.publicKey).toList())).toJson(),
@@ -1837,7 +1835,7 @@ class ChatController extends ChangeNotifier {
         messages = [...messages, msg];
       } else {
         final peer = conv.peer ?? me;
-        final mySet = await storage.getCurrentKeySet(me.id);
+        final mySet = await storage.getCurrentKeySet(me.id, publishedKeys: me.publicKeys);
         if (mySet.isEmpty || peer.publicKeys.isEmpty) {
           throw ApiException('Missing encryption keys for this conversation');
         }
@@ -1897,7 +1895,7 @@ class ChatController extends ChangeNotifier {
       return secretboxOpen(cipher, nonce, key);
     }
 
-    final mySet = await storage.getCurrentKeySet(me.id);
+    final mySet = await storage.getCurrentKeySet(me.id, publishedKeys: me.publicKeys);
     String? secretKey;
     String? nonce;
     String? ephemeral;
@@ -2002,7 +2000,7 @@ class ChatController extends ChangeNotifier {
 
   Future<List<Map<String, dynamic>>> _sealGroupEnvelopes(String plaintext, QcGroup group) async {
     final envelopes = <Map<String, dynamic>>[];
-    final mySet = await storage.getCurrentKeySet(me.id);
+    final mySet = await storage.getCurrentKeySet(me.id, publishedKeys: me.publicKeys);
     for (final member in group.members) {
       String? publicKey;
       if (member.id == me.id) {
@@ -2042,7 +2040,7 @@ class ChatController extends ChangeNotifier {
     final conv = selected;
     if (conv == null) return false;
     try {
-      final mySet = await storage.getCurrentKeySet(me.id);
+      final mySet = await storage.getCurrentKeySet(me.id, publishedKeys: me.publicKeys);
       if (mySet.isEmpty) {
         threadError = 'Missing encryption keys for reactions';
         notifyListeners();
@@ -2222,7 +2220,7 @@ class ChatController extends ChangeNotifier {
     try {
       List<Map<String, dynamic>> rows;
       if (_lastThreadSyncAt != null) {
-        rows = await auth.api.syncMessages(since: _lastThreadSyncAt);
+        rows = (await auth.api.syncMessages(since: _lastThreadSyncAt)).rows;
       } else if (messages.isEmpty) {
         rows = conv.type == ConversationType.dm
             ? await auth.api.getConversation(conv.id)
@@ -2230,7 +2228,7 @@ class ChatController extends ChangeNotifier {
       } else {
         final anchor = messages.last.createdAt ?? DateTime.now();
         final since = anchor.subtract(const Duration(seconds: 5)).toUtc().toIso8601String();
-        rows = await auth.api.syncMessages(since: since);
+        rows = (await auth.api.syncMessages(since: since)).rows;
       }
 
       if (selected?.key != conv.key) return;
@@ -2251,7 +2249,7 @@ class ChatController extends ChangeNotifier {
     if (_pollSyncInFlight) return;
     _pollSyncInFlight = true;
     try {
-      final rows = await auth.api.syncMessages();
+      final rows = (await auth.api.syncMessages()).rows;
       for (final row in rows) {
         await _noteActivity(row);
       }
