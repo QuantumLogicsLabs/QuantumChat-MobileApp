@@ -851,6 +851,7 @@ class ChatMessage {
   final bool pending;
   List<Reaction> reactions;
   final String? replyToId;
+  final String? replyToFrom;
   final String? replyToText;
   String kind;
   AttachmentMeta? attachment;
