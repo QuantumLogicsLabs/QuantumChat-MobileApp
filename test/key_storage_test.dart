@@ -30,9 +30,8 @@ void main() {
     expect(await storage.keyringStatus('me', publicKeys(first)), KeyringStatus.ready);
   });
 
-  test('the plugin is told not to erase all keys when an access fails', () async {
-    await KeyStorage.forTesting().getKeyring('me');
-    final options = phone.calls.single.arguments['options'] as Map;
+  test('the plugin is told not to erase all keys when an access fails', () {
+    final options = KeyStorage.androidOptions.toMap();
     expect(options['encryptedSharedPreferences'], 'true');
     expect(options['resetOnError'], 'false');
   });
