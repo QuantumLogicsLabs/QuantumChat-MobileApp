@@ -787,6 +787,7 @@ class ChatMessage {
   ChatMessage({
     required this.id,
     required this.from,
+    this.raw,
     this.to,
     this.groupId,
     this.text,
