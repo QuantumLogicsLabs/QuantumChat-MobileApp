@@ -258,6 +258,8 @@ class QcUser {
       birthdayLocked: birthdayLocked,
       requestStatus: requestStatus,
       requestId: requestId,
+      mutedChats: mutedChats,
+      clearedChats: clearedChats,
     );
   }
 }
