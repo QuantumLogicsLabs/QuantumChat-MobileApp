@@ -54,7 +54,8 @@ class MessageDecoder {
     final from = idOf(raw['from']) ?? '';
     final groupId = idOf(raw['group']);
     final body = _Body.parse(_plaintext(raw, from));
-    final attachment = _attachment(raw['attachment'], body.file);
+    // The server deletes a view-once file as soon as somebody opens it.
+    final attachment = raw['viewOnceOpenedAt'] == null ? _attachment(raw['attachment'], body.file) : null;
     final sentKind = raw['kind'] as String? ?? 'text';
     final kind = sentKind != 'text' ? sentKind : body.kind ?? (attachment != null ? 'file' : 'text');
     final reply = raw['replyTo'];
