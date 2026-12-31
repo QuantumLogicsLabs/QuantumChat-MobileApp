@@ -303,6 +303,8 @@ class KeyStorage {
     return prefs.getString('$_readPrefix${userId}_$conversationKey');
   }
 
+  /// Marks everything known so far as read. Uses the newest message's own time,
+  /// because this phone's clock may differ from the server's.
   Future<void> markConversationRead(String userId, String conversationKey) {
     return prefs.setString(
       '$_readPrefix${userId}_$conversationKey',
