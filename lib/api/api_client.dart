@@ -70,7 +70,7 @@ class ApiClient {
       final request = build();
       final http.Response res;
       try {
-        res = await Future(() async => http.Response.fromStream(await _client.send(request))).timeout(timeout);
+        res = await _exchange(request).timeout(timeout);
       } on TimeoutException {
         throw ApiException('The server took too long to answer. Please try again.');
       } on Exception catch (e) {
