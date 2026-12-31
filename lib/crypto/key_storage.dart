@@ -401,4 +401,31 @@ class KeyStorage {
       getHiddenChatIds(userId).where((id) => id != peerId).toList(),
     );
   }
+
+  /// Starred messages, newest star first, exactly as the server sent them: what
+  /// is saved here stays encrypted.
+  List<Map<String, dynamic>> getStarred(String userId) {
+    try {
+      final saved = jsonDecode(prefs.getString('$_starredPrefix$userId') ?? '[]') as List<dynamic>;
+      return saved.whereType<Map<String, dynamic>>().toList();
+    } catch (_) {
+      return [];
+    }
+  }
+
+  Future<void> setStarred(String userId, List<Map<String, dynamic>> messages) =>
+      prefs.setString('$_starredPrefix$userId', jsonEncode(messages));
+
+  /// Messages the user removed on this phone only.
+  Set<String> getDeletedForMe(String userId) => _readStringList(_deletedPrefix, userId).toSet();
+
+  Future<void> deleteForMe(String userId, String messageId) =>
+      _writeStringList(_deletedPrefix, userId, {...getDeletedForMe(userId), messageId}.toList());
+
+  /// How long new messages in a chat last, in seconds. 0 keeps them.
+  int getDisappearSeconds(String userId, String conversationKey) =>
+      prefs.getInt('$_disappearPrefix${userId}_$conversationKey') ?? 0;
+
+  Future<void> setDisappearSeconds(String userId, String conversationKey, int seconds) =>
+      prefs.setInt('$_disappearPrefix${userId}_$conversationKey', seconds);
 }
