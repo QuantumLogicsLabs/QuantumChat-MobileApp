@@ -10,11 +10,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late FakeSecureStorage phone;
 
-  setUp(() {
-    debugDefaultTargetPlatformOverride = TargetPlatform.android;
-    phone = FakeSecureStorage();
-  });
-  tearDown(() => debugDefaultTargetPlatformOverride = null);
+  setUp(() => phone = FakeSecureStorage());
 
   List<String> publicKeys(List<KeyPairHex> set) => set.map((k) => k.publicKey).toList();
 
