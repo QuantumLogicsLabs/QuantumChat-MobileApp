@@ -63,6 +63,8 @@ class QcUser {
     this.birthdayLocked = false,
     this.requestStatus,
     this.requestId,
+    this.mutedChats = const {},
+    this.clearedChats = const [],
   });
 
   final String id;
