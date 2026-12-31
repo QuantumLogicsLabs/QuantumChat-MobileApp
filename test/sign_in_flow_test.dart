@@ -43,7 +43,6 @@ void main() {
     phone = FakeSecureStorage();
     storage = KeyStorage.forTesting();
     auth = AuthController(storage: storage, socket: QcSocket());
-    await storage.init();
     await http.runWithClient(
       auth.bootstrap,
       () => MockClient((request) async {
