@@ -1,8 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// Stands in for the phone's secure storage at the plugin's own channel, so the
-/// options the app really sends are visible too.
+/// Stands in for the phone's secure storage, at the plugin's own channel.
 class FakeSecureStorage {
   FakeSecureStorage() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(_channel, _handle);
