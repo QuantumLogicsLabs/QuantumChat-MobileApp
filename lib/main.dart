@@ -19,6 +19,7 @@ Future<void> main() async {
     FlutterError.presentError(details);
     debugPrint('FlutterError: ${details.exceptionAsString()}');
   };
+  ErrorWidget.builder = _errorView;
 
   final storage = KeyStorage.instance;
   final socket = QcSocket();
