@@ -831,6 +831,9 @@ class ChatMessage {
         readBy = readBy ?? {};
 
   final String id;
+
+  /// The message exactly as the server sent it, still encrypted.
+  final Map<String, dynamic>? raw;
   final String from;
   final String? to;
   final String? groupId;
