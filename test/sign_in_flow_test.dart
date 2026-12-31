@@ -153,6 +153,9 @@ void main() {
     );
     expect(auth.keyring, KeyringStatus.missing);
     expect(phone.values, isEmpty);
+    // An older set in the same file doesn't get in the way of the current one.
+    await auth.importKeys([...generateKeySet(), ...accountKeys].map((k) => k.secretKey).toList());
+    expect(auth.keyring, KeyringStatus.ready);
   });
 
   testWidgets('an ended session returns to the start page and says why', (tester) async {
