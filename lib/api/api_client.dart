@@ -177,7 +177,11 @@ class ApiClient {
   dynamic _decode(http.Response res) {
     final body = _json(res);
     if (res.statusCode >= 400 || (body is Map && body['success'] == false)) {
-      throw ApiException(_errorText(res) ?? _fallbackError(res.statusCode), status: res.statusCode);
+      throw ApiException(
+        _errorText(res) ?? _fallbackError(res.statusCode),
+        status: res.statusCode,
+        code: body is Map ? body['code']?.toString() : null,
+      );
     }
     if (body == null && res.body.trim().isNotEmpty) {
       throw ApiException("The server address in Settings doesn't point to a QuantumChat server.");
